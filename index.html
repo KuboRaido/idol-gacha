@@ -137,7 +137,7 @@ const data = await res.json();
 for (const m of data.query.categorymembers) titles.push(m.title);
 cont = data.continue || null;
 } while (cont);
-return titles;
+return titles.filter(t => !t.startsWith("List of")); // 人以外の一覧ページを除く
 }
 
 // ブラウザに保存した一覧を読む（戻るボタンで戻ってきたときに待たないため）
