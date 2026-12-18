@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>アイドルガチャ｜よじゃどる・なむじゃどる</title>
+<meta name="description" content="ボタンを押すと、K-POPアイドルのWikipediaにランダムで飛びます。">
+<style>
+:root {
+--bg: #fff7fb;
+--ink: #2b2230;
+--sub: #8a7d90;
+--yeoja: #ff5c9a;
+--yeoja-dark: #d93d7b;
+--namja: #3d7bff;
+--namja-dark: #2a5fd6;
+}
+* { box-sizing: border-box; }
+body {
+margin: 0;
+min-height: 100vh;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+background: var(--bg);
+color: var(--ink);
+font-family: "Hiragino Sans", "Noto Sans JP", "Apple SD Gothic Neo", sans-serif;
+text-align: center;
+padding: 24px 16px 64px;
+}
+h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: 0.04em; }
+.lead { margin: 0 0 32px; color: var(--sub); font-size: 14px; }
+.buttons { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+.gacha {
+width: 160px;
+padding: 22px 12px 18px;
+border: none;
+border-radius: 24px;
+color: #fff;
+cursor: pointer;
+font: inherit;
+transition: transform .1s, opacity .2s;
+}
+.gacha .name { display: block; font-size: 22px; font-weight: 800; }
+.gacha .kr { display: block; font-size: 13px; opacity: .85; margin-top: 4px; }
+.gacha .count { display: block; font-size: 12px; opacity: .85; margin-top: 10px; }
+.gacha.yeoja { background: var(--yeoja); box-shadow: 0 6px 0 var(--yeoja-dark); }
+.gacha.namja { background: var(--namja); box-shadow: 0 6px 0 var(--namja-dark); }
+.gacha:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 2px 0 rgba(0,0,0,.2); }
+.gacha:disabled { opacity: .45; cursor: wait; }
+.gacha.spinning { animation: shake .5s ease-in-out; }
+@keyframes shake {
+0%, 100% { transform: rotate(0); }
+20% { transform: rotate(-6deg); }
+40% { transform: rotate(6deg); }
+60% { transform: rotate(-4deg); }
+80% { transform: rotate(4deg); }
+}
+.status { min-height: 1.5em; margin-top: 28px; font-size: 14px; color: var(--sub); }
+.status.error { color: #c0392b; }
+.retry {
+margin-top: 8px;
+padding: 8px 18px;
+border: 1px solid var(--sub);
+border-radius: 999px;
+background: #fff;
+color: var(--ink);
+font: inherit;
+cursor: pointer;
+}
+footer {
+position: fixed;
+right: 10px;
+bottom: 8px;
+font-size: 11px;
+color: var(--sub);
+}
+footer a { color: inherit; }
+</style>
+</head>
+<body>
+<h1>アイドルガチャ</h1>
+<p class="lead">押すと、K-POPアイドルのWikipediaにランダムで飛びます</p>
+
+<div class="buttons">
+<button class="gacha yeoja" data-key="female" disabled>
+<span class="name">よじゃどる</span>
+<span class="kr">여자 아이돌</span>
+<span class="count">読み込み中…</span>
+</button>
+<button class="gacha namja" data-key="male" disabled>
+<span class="name">なむじゃどる</span>
+<span class="kr">남자 아이돌</span>
+<span class="count">読み込み中…</span>
+</button>
+</div>
+
+<div class="status" id="status" role="status"></div>
+
+<footer>
+データ：<a href="https://en.wikipedia.org/" rel="noopener">Wikipedia</a>（CC BY-SA 4.0）
+</footer>
+
+<script>
+// 引くカテゴリ（英語版Wikipedia）
+const CATEGORIES = {
+female: "Category:South Korean female idols",
+male: "Category:South Korean male idols",
+};
+const API = "https://en.wikipedia.org/w/api.php";
+const CACHE_KEY = "idol-gacha-v1";
+const CACHE_MS = 6 * 60 * 60 * 1000; // 6時間はブラウザに保存したものを使う
+
+const lists = { female: null, male: null };
+const statusEl = document.getElementById("status");
+
+// カテゴリの全員分を取る（500件ずつ。続きがあれば取り続ける）
+async function fetchCategory(title) {
+const titles = [];
+let cont = {};
+do {
+const params = new URLSearchParams({
+action: "query",
+list: "categorymembers",
+cmtitle: title,
+cmnamespace: "0", // 記事だけ（サブカテゴリ・ファイル・テンプレートを除く）
+cmlimit: "max",
+format: "json",
+formatversion: "2",
+origin: "*", // 別サイトから呼ぶための指定（CORS）
+...cont,
+});
+const res = await fetch(`${API}?${params}`);
+if (!res.ok) throw new Error(`HTTP ${res.status}`);
+const data = await res.json();
+for (const m of data.query.categorymembers) titles.push(m.title);
+cont = data.continue || null;
+} while (cont);
+return titles;
+}
+
+// ブラウザに保存した一覧を読む（戻るボタンで戻ってきたときに待たないため）
+function readCache() {
+try {
+const raw = sessionStorage.getItem(CACHE_KEY);
+if (!raw) return null;
+const c = JSON.parse(raw);
+if (Date.now() - c.savedAt > CACHE_MS) return null;
+return c.lists;
+} catch { return null; }
+}
+function writeCache() {
+try {
+sessionStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: Date.now(), lists }));
+} catch { /* 保存できなくても動作は続ける */ }
+}
+
+function setReady(key) {
+const btn = document.querySelector(`.gacha[data-key="${key}"]`);
+btn.querySelector(".count").textContent = `全${lists[key].length}人`;
+btn.disabled = false;
+}
+
+async function load() {
+statusEl.textContent = "";
+statusEl.className = "status";
+
+const cached = readCache();
+if (cached && cached.female?.length && cached.male?.length) {
+lists.female = cached.female;
+lists.male = cached.male;
+setReady("female");
+setReady("male");
+return;
+}
+
+const results = await Promise.allSettled(
+Object.entries(CATEGORIES).map(async ([key, title]) => {
+lists[key] = await fetchCategory(title);
+if (lists[key].length === 0) throw new Error("empty");
+setReady(key);
+})
+);
+
+if (results.some(r => r.status === "rejected")) {
+showError();
+} else {
+writeCache();
+}
+}
+
+function showError() {
+statusEl.className = "status error";
+statusEl.innerHTML = "";
+statusEl.append("一覧を読み込めませんでした。");
+const btn = document.createElement("button");
+btn.className = "retry";
+btn.textContent = "もう一度読み込む";
+btn.onclick = () => {
+document.querySelectorAll(".gacha").forEach(b => {
+if (!lists[b.dataset.key]?.length) b.querySelector(".count").textContent = "読み込み中…";
+});
+load();
+};
+statusEl.append(document.createElement("br"), btn);
+}
+
+// 全員が同じ確率で出るように、一覧の中から自分で1人選ぶ
+function pick(list) {
+return list[Math.floor(Math.random() * list.length)];
+}
+
+document.querySelectorAll(".gacha").forEach(btn => {
+btn.addEventListener("click", () => {
+const list = lists[btn.dataset.key];
+if (!list?.length) return;
+const title = pick(list);
+document.querySelectorAll(".gacha").forEach(b => (b.disabled = true));
+btn.classList.add("spinning");
+statusEl.className = "status";
+statusEl.textContent = "ガチャを回しています…";
+setTimeout(() => {
+// 同じタブで開く（戻るボタンでガチャに戻れる）
+location.assign(`https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, "_"))}`);
+}, 500);
+});
+});
+
+// 戻るボタンで戻ってきたとき、回転中の状態を元に戻す
+window.addEventListener("pageshow", () => {
+document.querySelectorAll(".gacha").forEach(b => {
+b.classList.remove("spinning");
+if (lists[b.dataset.key]?.length) b.disabled = false;
+});
+if (statusEl.textContent === "ガチャを回しています…") statusEl.textContent = "";
+});
+
+load();
+</script>
+</body>
+</html>
